@@ -1,0 +1,443 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  FACULTY
+  ADMIN
+}
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+enum GroupStatus {
+  DRAFT
+  INCOMPLETE
+  READY_FOR_SUBMISSION
+  SUBMITTED
+  LOCKED
+  ALLOCATED
+  CANCELLED
+}
+enum SubmissionStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+enum MilestoneStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  COMPLETED
+  OVERDUE
+}
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  CANCELLED
+}
+enum AllocationStatus {
+  ACTIVE
+  REASSIGNED
+  CANCELLED
+}
+enum VerificationRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+enum MeetingStatus {
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+}
+enum DisputeDecision {
+  APPROVE_REMOVAL
+  REJECT
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  phone     String?  @db.VarChar(32)
+  profilePicture String? @db.Text
+  passwordHash String?
+  role      Role
+  googleSub String?  @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  student   Student?
+  faculty   Faculty?
+  notifications Notification[]
+  auditLogs AuditLog[] @relation("ActorLogs")
+}
+
+model Student {
+  id                 String @id @default(cuid())
+  userId             String @unique
+  user               User @relation(fields: [userId], references: [id])
+  rollNumber         String @unique
+  programmeId        String
+  programme          Programme @relation(fields: [programmeId], references: [id])
+  batchId            String
+  batch              AcademicBatch @relation(fields: [batchId], references: [id])
+  semester           Int
+  cgpa               Decimal @db.Decimal(4,2)
+  admissionYear      Int
+  verificationStatus VerificationStatus @default(PENDING)
+  memberships        GroupMembership[]
+  disputes           GroupMembershipDispute[]
+}
+
+model StudentVerificationRequest {
+  id                 String @id @default(cuid())
+  googleSub          String @unique
+  email              String
+  name               String
+  rollNumber         String
+  status             VerificationRequestStatus @default(PENDING)
+  matchedStudentId   String?
+  resolution         String?
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  createdAt          DateTime @default(now())
+  @@index([status, createdAt])
+}
+
+model Faculty {
+  id         String @id @default(cuid())
+  userId     String @unique
+  user       User @relation(fields: [userId], references: [id])
+  facultyId  String @unique
+  name       String
+  designation String
+  department String @default("Computer Science and Engineering")
+  active     Boolean @default(true)
+  cycleFaculty CycleFaculty[]
+  allocations Allocation[]
+  meetings Meeting[]
+  preferences GuidePreference[]
+}
+
+model Programme {
+  id   String @id @default(cuid())
+  code String @unique
+  name String
+  batches AcademicBatch[]
+  students Student[]
+  cycles AllocationCycle[]
+  milestones Milestone[]
+}
+
+model AcademicBatch {
+  id           String @id @default(cuid())
+  name         String
+  admissionYear Int
+  programmeId  String
+  programme    Programme @relation(fields: [programmeId], references: [id])
+  students     Student[]
+  cycles       AllocationCycle[]
+  @@unique([programmeId, name])
+}
+
+model AcademicSession {
+  id String @id @default(cuid())
+  name String @unique
+  startDate DateTime
+  endDate DateTime
+  active Boolean @default(true)
+  cycles AllocationCycle[]
+}
+
+model AllocationCycle {
+  id String @id @default(cuid())
+  name String
+  sessionId String
+  session AcademicSession @relation(fields: [sessionId], references: [id])
+  programmeId String
+  programme Programme @relation(fields: [programmeId], references: [id])
+  batchId String
+  batch AcademicBatch @relation(fields: [batchId], references: [id])
+  semester Int
+  registrationOpen DateTime
+  registrationClose DateTime
+  allocationOpen DateTime
+  allocationClose DateTime
+  minGroupSize Int @default(2)
+  maxGroupSize Int @default(3)
+  preferenceCount Int @default(5)
+  active Boolean @default(true)
+  config CycleConfiguration?
+  cycleFaculty CycleFaculty[]
+  groups ProjectGroup[]
+  milestones Milestone[]
+  allocations Allocation[]
+  @@index([sessionId, programmeId, batchId])
+}
+
+model CycleConfiguration {
+  id String @id @default(cuid())
+  cycleId String @unique
+  cycle AllocationCycle @relation(fields: [cycleId], references: [id])
+  allowLateRegistration Boolean @default(false)
+  monitoringEnabled Boolean @default(true)
+}
+
+model CycleFaculty {
+  id String @id @default(cuid())
+  cycleId String
+  cycle AllocationCycle @relation(fields: [cycleId], references: [id])
+  facultyId String
+  faculty Faculty @relation(fields: [facultyId], references: [id])
+  maxGroups Int
+  eligible Boolean @default(true)
+  @@unique([cycleId, facultyId])
+}
+
+model ProjectGroup {
+  id String @id @default(cuid())
+  name String?
+  cycleId String
+  cycle AllocationCycle @relation(fields: [cycleId], references: [id])
+  leaderId String
+  status GroupStatus @default(DRAFT)
+  submittedAt DateTime?
+  members GroupMembership[]
+  disputes GroupMembershipDispute[]
+  preferences GuidePreference[]
+  preferenceVersions PreferenceVersion[]
+  allocations Allocation[]
+  project Project?
+  meetings Meeting[]
+  @@index([cycleId, status])
+}
+
+model GroupMembership {
+  id String @id @default(cuid())
+  groupId String
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  studentId String
+  student Student @relation(fields: [studentId], references: [id])
+  active Boolean @default(true)
+  joinedAt DateTime @default(now())
+  @@unique([groupId, studentId])
+  @@index([studentId, active])
+}
+
+model GroupMembershipDispute {
+  id String @id @default(cuid())
+  groupId String
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  studentId String
+  student Student @relation(fields: [studentId], references: [id])
+  reason String
+  resolution String?
+  decision DisputeDecision?
+  resolved Boolean @default(false)
+  createdAt DateTime @default(now())
+}
+
+model PreferenceVersion {
+  id String @id @default(cuid())
+  groupId String
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  version Int
+  submittedAt DateTime?
+  preferences GuidePreference[]
+  @@unique([groupId, version])
+}
+
+model GuidePreference {
+  id String @id @default(cuid())
+  groupId String
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  versionId String
+  version PreferenceVersion @relation(fields: [versionId], references: [id])
+  facultyId String
+  faculty Faculty @relation(fields: [facultyId], references: [id])
+  rank Int
+  @@unique([versionId, rank])
+  @@unique([versionId, facultyId])
+}
+
+model Allocation {
+  id String @id @default(cuid())
+  groupId String
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  facultyId String
+  faculty Faculty @relation(fields: [facultyId], references: [id])
+  cycleId String
+  cycle AllocationCycle @relation(fields: [cycleId], references: [id])
+  allocatedBy String
+  status AllocationStatus @default(ACTIVE)
+  allocatedAt DateTime @default(now())
+  @@unique([groupId, cycleId, status])
+  @@index([facultyId, status])
+}
+
+model Project {
+  id String @id @default(cuid())
+  groupId String @unique
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  title String?
+  description String?
+  status String @default("ACTIVE")
+  submissions Submission[]
+  groupMilestones GroupMilestone[]
+  meetings Meeting[]
+}
+
+model Milestone {
+  id String @id @default(cuid())
+  cycleId String
+  cycle AllocationCycle @relation(fields: [cycleId], references: [id])
+  programmeId String?
+  programme Programme? @relation(fields: [programmeId], references: [id])
+  title String
+  description String?
+  sequence Int
+  deadline DateTime
+  active Boolean @default(true)
+  groupMilestones GroupMilestone[]
+  @@unique([cycleId, sequence])
+}
+
+model GroupMilestone {
+  id String @id @default(cuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id])
+  milestoneId String
+  milestone Milestone @relation(fields: [milestoneId], references: [id])
+  originalDeadline DateTime
+  revisedDeadline DateTime?
+  deadlineReason String?
+  deadlineModifiedBy String?
+  deadlineModifiedAt DateTime?
+  status MilestoneStatus @default(NOT_STARTED)
+  submissions Submission[]
+  @@unique([projectId, milestoneId])
+}
+
+model Submission {
+  id String @id @default(cuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id])
+  groupMilestoneId String
+  groupMilestone GroupMilestone @relation(fields: [groupMilestoneId], references: [id])
+  attempt Int
+  title String
+  description String?
+  status SubmissionStatus @default(SUBMITTED)
+  submittedBy String
+  submittedAt DateTime @default(now())
+  feedback Feedback[]
+  files FileMetadata[]
+  @@unique([groupMilestoneId, attempt])
+}
+
+model Feedback {
+  id String @id @default(cuid())
+  submissionId String
+  submission Submission @relation(fields: [submissionId], references: [id])
+  facultyId String
+  message String
+  createdAt DateTime @default(now())
+}
+
+model Meeting {
+  id String @id @default(cuid())
+  title String
+  groupId String
+  group ProjectGroup @relation(fields: [groupId], references: [id])
+  facultyId String
+  faculty Faculty @relation(fields: [facultyId], references: [id])
+  projectId String?
+  project Project? @relation(fields: [projectId], references: [id])
+  startsAt DateTime
+  mode String
+  locationOrLink String?
+  agenda String?
+  notes String?
+  status MeetingStatus @default(SCHEDULED)
+  updatedAt DateTime @updatedAt
+  attendance MeetingAttendance[]
+}
+
+model MeetingAttendance {
+  id String @id @default(cuid())
+  meetingId String
+  meeting Meeting @relation(fields: [meetingId], references: [id])
+  studentId String
+  present Boolean @default(false)
+  @@unique([meetingId, studentId])
+}
+
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  title String
+  message String
+  type String @default("GENERAL")
+  read Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([userId, read])
+}
+
+model AuditLog {
+  id String @id @default(cuid())
+  actorId String?
+  actor User? @relation("ActorLogs", fields: [actorId], references: [id])
+  action String
+  entityType String
+  entityId String?
+  details Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+  @@index([entityType, entityId])
+}
+
+model FileMetadata {
+  id String @id @default(cuid())
+  submissionId String?
+  submission Submission? @relation(fields: [submissionId], references: [id])
+  storageKey String @unique
+  originalName String
+  mimeType String
+  sizeBytes Int
+  uploadedBy String
+  createdAt DateTime @default(now())
+}
+
+model Invitation {
+  id String @id @default(cuid())
+  email String
+  role Role
+  tokenHash String @unique
+  expiresAt DateTime
+  status InvitationStatus @default(PENDING)
+  createdBy String
+  createdAt DateTime @default(now())
+}
+
+model SystemSetting {
+  key String @id
+  value Json
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
